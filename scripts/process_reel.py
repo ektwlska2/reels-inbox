@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,8 +43,22 @@ def download(url: str, workdir: Path) -> tuple[Path, dict]:
     cookies = os.getenv("IG_COOKIES_FILE")
     if cookies and Path(cookies).is_file() and Path(cookies).stat().st_size > 0:
         opts["cookiefile"] = cookies
-    with YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
+    # Instagram sometimes answers a logged-out request with an empty response, then
+    # serves the same reel fine a minute later, so try a few times before giving up.
+    waits = [0, 30, 90]
+    for attempt, wait in enumerate(waits, 1):
+        if wait:
+            print(f"Download failed, trying again in {wait}s (attempt {attempt} of {len(waits)})", flush=True)
+            time.sleep(wait)
+            for leftover in workdir.glob("video.*"):
+                leftover.unlink()
+        try:
+            with YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+            break
+        except Exception:
+            if attempt == len(waits):
+                raise
     if info.get("_type") == "playlist":
         info = (info.get("entries") or [None])[0] or {}
     videos = [p for p in workdir.glob("video.*") if p.suffix not in {".part", ".json"}]

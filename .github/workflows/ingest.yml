@@ -13,10 +13,9 @@ on:
         description: Instagram reel link
         required: true
 
-# One reel at a time so pushes to the inbox branch never collide.
-concurrency:
-  group: ingest
-  cancel-in-progress: false
+# No concurrency group: GitHub keeps only one waiting run per group and cancels the rest,
+# which silently dropped reels shared in quick succession. Runs go in parallel instead and
+# the push step below retries on top of whatever the other runs pushed.
 
 permissions:
   contents: write
@@ -78,4 +77,14 @@ jobs:
           mkdir -p reels && rm -rf "reels/$FOLDER" && mv "out/$FOLDER" reels/
           git add reels
           git commit -m "Add reel: $FOLDER"
-          git push origin inbox
+          mine=$(git rev-parse HEAD)
+          for attempt in 1 2 3 4 5 6; do
+            git push origin inbox && exit 0
+            echo "Push rejected (another reel landed first), retrying ($attempt)"
+            sleep $((attempt * 3))
+            git fetch origin +refs/heads/inbox:refs/remotes/origin/inbox
+            # Put only this reel's commit on top, so reels Claude already wiped never come back.
+            git reset -q --hard origin/inbox
+            git cherry-pick "$mine"
+          done
+          exit 1
